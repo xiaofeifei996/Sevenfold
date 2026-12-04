@@ -2498,21 +2498,22 @@ Bundle Sign(const std::string &root, Folder &folder, const std::string &key, std
     folder.Find("", fun([&](const std::string &name) {
         if (!nested(name))
             return;
-        auto bundle(root + Split(name).dir);
-        bundle.resize(bundle.size() - resources.size());
-        // SubFolder prepends its own path to its parent folder's path, so it
-        // must receive only this bundle's directory relative to the current
-        // folder, not `bundle` (which is already rooted at the top-level
-        // bundle). Passing `bundle` duplicated the parent segment for a
-        // bundle nested two levels deep (e.g. a framework inside an .appex),
-        // producing paths like "<appex>/<appex>/Frameworks/.../Info.plist"
-        // that do not exist on disk.
+        // Both the SubFolder path and the recursive call's `root` must be
+        // relative to *this* bundle, not to the top-level bundle. SubFolder
+        // prepends its path to this folder's path when opening files, and
+        // `root` is prepended to the child's file names when they are merged
+        // into this bundle's hash map (and so into its CodeResources).
+        // Passing the top-rooted path duplicated the ancestor segments for
+        // anything nested two or more levels deep (e.g. a framework inside
+        // an .appex): files were opened at "<appex>/<appex>/Frameworks/..."
+        // and CodeResources sealed entries under the same doubled prefix,
+        // naming files that do not exist on disk.
         auto subpath(Split(name).dir);
         if (subpath.size() >= resources.size())
             subpath.resize(subpath.size() - resources.size());
         SubFolder subfolder(folder, subpath);
 
-        bundles[nested[1]] = Sign(bundle, subfolder, key, local, "", Starts(name, "PlugIns/") ? alter :
+        bundles[nested[1]] = Sign(subpath, subfolder, key, local, "", Starts(name, "PlugIns/") ? alter :
             static_cast<const Functor<std::string (const std::string &, const std::string &)> &>(fun([&](const std::string &, const std::string &entitlements) -> std::string { return entitlements; }))
         , progress, percent);
     }), fun([&](const std::string &name, const Functor<std::string ()> &read) {
