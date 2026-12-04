@@ -67,38 +67,58 @@ static NSString *const SFOriginalBundleIDKey = @"SFOriginalBundleIdentifier";
     return identifier;
 }
 
-+ (void)signBundleAtPath:(NSString *)path identity:(NSString *)identity gsToken:(NSString *)gsToken priorChosenTeamID:(NSString *)teamId withCompletionHandler:(void (^)(NSError *))completionHandler {
-    // Nested bundles first, one after another, so the outer signature covers their final state.
-    NSArray<NSString *> *nested = [self nestedBundlesInApp:path];
-    [self signNested:nested index:0 appPath:path identity:identity gsToken:gsToken teamID:teamId completion:completionHandler];
+/// The signed ID for a bundle: the team ID goes right after the top-level app's
+/// original ID, not at the very end. installd requires an extension's signed ID
+/// to start with "<signed app ID>.", so appending ".TEAMID" to the extension's
+/// own ID ("com.example.app.ext.TEAMID") is rejected at install time; the
+/// extension must become "com.example.app.TEAMID.ext".
++ (NSString *)signedIdentifierForOriginal:(NSString *)original appOriginal:(NSString *)appOriginal teamID:(NSString *)teamId {
+    if (teamId.length == 0) return original;
+    if (appOriginal.length && ![original isEqualToString:appOriginal] &&
+        [original hasPrefix:[appOriginal stringByAppendingString:@"."]]) {
+        return [NSString stringWithFormat:@"%@.%@%@", appOriginal, teamId, [original substringFromIndex:appOriginal.length]];
+    }
+    return [NSString stringWithFormat:@"%@.%@", original, teamId];
 }
 
-+ (void)signNested:(NSArray<NSString *> *)nested index:(NSUInteger)i appPath:(NSString *)path identity:(NSString *)identity gsToken:(NSString *)gsToken teamID:(NSString *)teamId completion:(void (^)(NSError *))completion {
++ (void)signBundleAtPath:(NSString *)path identity:(NSString *)identity gsToken:(NSString *)gsToken priorChosenTeamID:(NSString *)teamId withCompletionHandler:(void (^)(NSError *))completionHandler {
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]];
+    NSString *appOriginal = info ? [self originalBundleIDFromInfo:info teamID:teamId] : nil;
+    [self signBundleAtPath:path appOriginalID:appOriginal identity:identity gsToken:gsToken teamID:teamId completion:completionHandler];
+}
+
++ (void)signBundleAtPath:(NSString *)path appOriginalID:(NSString *)appOriginal identity:(NSString *)identity gsToken:(NSString *)gsToken teamID:(NSString *)teamId completion:(void (^)(NSError *))completionHandler {
+    // Nested bundles first, one after another, so the outer signature covers their final state.
+    NSArray<NSString *> *nested = [self nestedBundlesInApp:path];
+    [self signNested:nested index:0 appPath:path appOriginalID:appOriginal identity:identity gsToken:gsToken teamID:teamId completion:completionHandler];
+}
+
++ (void)signNested:(NSArray<NSString *> *)nested index:(NSUInteger)i appPath:(NSString *)path appOriginalID:(NSString *)appOriginal identity:(NSString *)identity gsToken:(NSString *)gsToken teamID:(NSString *)teamId completion:(void (^)(NSError *))completion {
     if (i >= nested.count) {
         if (nested.count) SFLogEvent(SFLogLevelInfo, @"signing · extensions done, now %@", path.lastPathComponent);
-        [self signSingleBundleAtPath:path identity:identity gsToken:gsToken teamID:teamId completion:completion];
+        [self signSingleBundleAtPath:path appOriginalID:appOriginal identity:identity gsToken:gsToken teamID:teamId completion:completion];
         return;
     }
     NSString *child = nested[i];
     SFLogEvent(SFLogLevelInfo, @"signing · nested %@ (%lu of %lu)", child.lastPathComponent, (unsigned long)(i + 1), (unsigned long)nested.count);
-    [self signBundleAtPath:child identity:identity gsToken:gsToken priorChosenTeamID:teamId withCompletionHandler:^(NSError *error) {
+    [self signBundleAtPath:child appOriginalID:appOriginal identity:identity gsToken:gsToken teamID:teamId completion:^(NSError *error) {
         if (error) {
             SFLogEvent(SFLogLevelError, @"signing · %@ failed: %@", child.lastPathComponent, error.localizedDescription);
             completion(error);
             return;
         }
-        [self signNested:nested index:i + 1 appPath:path identity:identity gsToken:gsToken teamID:teamId completion:completion];
+        [self signNested:nested index:i + 1 appPath:path appOriginalID:appOriginal identity:identity gsToken:gsToken teamID:teamId completion:completion];
     }];
 }
 
-+ (void)signSingleBundleAtPath:(NSString *)path identity:(NSString *)identity gsToken:(NSString *)gsToken teamID:(NSString *)teamId completion:(void (^)(NSError *))completion {
++ (void)signSingleBundleAtPath:(NSString *)path appOriginalID:(NSString *)appOriginal identity:(NSString *)identity gsToken:(NSString *)gsToken teamID:(NSString *)teamId completion:(void (^)(NSError *))completion {
     NSString *infoPath = [path stringByAppendingPathComponent:@"Info.plist"];
     NSMutableDictionary *info = [NSMutableDictionary dictionaryWithContentsOfFile:infoPath];
     if (info.count == 0) { SFLogEvent(SFLogLevelError, @"signing · can't read %@ Info.plist", path.lastPathComponent); completion([self errorWithText:[NSString stringWithFormat:@"Couldn't read %@'s Info.plist.", path.lastPathComponent]]); return; }
 
     // Free accounts can't use someone else's bundle ID, so the app gets ".TEAMID" added.
     NSString *original = [self originalBundleIDFromInfo:info teamID:teamId];
-    NSString *signedIdentifier = teamId.length ? [NSString stringWithFormat:@"%@.%@", original, teamId] : original;
+    NSString *signedIdentifier = [self signedIdentifierForOriginal:original appOriginal:appOriginal teamID:teamId];
     info[SFOriginalBundleIDKey] = original;
     info[@"CFBundleIdentifier"] = signedIdentifier;
     NSError *writeError = nil;
