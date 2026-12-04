@@ -2500,7 +2500,17 @@ Bundle Sign(const std::string &root, Folder &folder, const std::string &key, std
             return;
         auto bundle(root + Split(name).dir);
         bundle.resize(bundle.size() - resources.size());
-        SubFolder subfolder(folder, bundle);
+        // SubFolder prepends its own path to its parent folder's path, so it
+        // must receive only this bundle's directory relative to the current
+        // folder, not `bundle` (which is already rooted at the top-level
+        // bundle). Passing `bundle` duplicated the parent segment for a
+        // bundle nested two levels deep (e.g. a framework inside an .appex),
+        // producing paths like "<appex>/<appex>/Frameworks/.../Info.plist"
+        // that do not exist on disk.
+        auto subpath(Split(name).dir);
+        if (subpath.size() >= resources.size())
+            subpath.resize(subpath.size() - resources.size());
+        SubFolder subfolder(folder, subpath);
 
         bundles[nested[1]] = Sign(bundle, subfolder, key, local, "", Starts(name, "PlugIns/") ? alter :
             static_cast<const Functor<std::string (const std::string &, const std::string &)> &>(fun([&](const std::string &, const std::string &entitlements) -> std::string { return entitlements; }))
