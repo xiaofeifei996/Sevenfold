@@ -2164,8 +2164,19 @@ bool DiskFolder::Look(const std::string &path) const {
 
 void DiskFolder::Open(const std::string &path, const Functor<void (std::streambuf &, size_t, const void *)> &code) const {
     std::filebuf data;
+    errno = 0;
     auto result(data.open(Path(path).c_str(), std::ios::binary | std::ios::in));
-    _assert_(result == &data, "DiskFolder::Open(%s)", path.c_str());
+    if (result != &data) {
+        // _assert_ throws only the expression text, losing the one detail that
+        // identifies the problem: which file could not be opened, and why.
+        // Keep a formatted copy alive for the throw (callers catch const char *).
+        static thread_local char message[1024];
+        std::snprintf(message, sizeof(message),
+                      "DiskFolder::Open(%s) failed: %s",
+                      Path(path).c_str(), std::strerror(errno ? errno : EIO));
+        fprintf(stderr, "%s(%u): _assert(): %s\n", __FILE__, __LINE__, message);
+        throw (const char *) message;
+    }
 
     auto length(data.pubseekoff(0, std::ios::end, std::ios::in));
     data.pubseekpos(0, std::ios::in);
