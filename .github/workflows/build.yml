@@ -1,0 +1,46 @@
+name: Build packages
+
+# Builds the two Sevenfold .deb packages (rootless + RootHide) whenever
+# main changes, using the same scripts as a local Ubuntu 24.04 build:
+#   tools/setup-wsl.sh        -> Theos, iOS 16.5 SDK, ldid, clang wrappers
+#   packaging/build-packages.sh -> packages/*.deb
+# The finished packages are attached to the run as a downloadable artifact.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache build tools
+        uses: actions/cache@v4
+        with:
+          path: ~/sevenfold-tools
+          key: sevenfold-tools-${{ runner.os }}-${{ hashFiles('tools/setup-wsl.sh') }}
+          restore-keys: |
+            sevenfold-tools-${{ runner.os }}-
+
+      - name: Install build tools (Theos, iOS 16.5 SDK, ldid)
+        run: ./tools/setup-wsl.sh
+
+      - name: Build packages
+        run: |
+          export THEOS="$HOME/sevenfold-tools/theos"
+          ./packaging/build-packages.sh
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sevenfold-packages
+          path: packages/*.deb
+          if-no-files-found: error
